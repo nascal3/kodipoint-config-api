@@ -1,7 +1,7 @@
-# KodiPoint: Dashboard API
+# KodiPoint: Configuration API
 
 <p align="center">
-  <a href="#" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
+  <a href="#" target="blank"><img src="./kodipoint_config_logo.png" width="360" alt="Kodipoint Logo" /></a>
 </p>
 
 ## Description
