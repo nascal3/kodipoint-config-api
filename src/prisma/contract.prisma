@@ -1,0 +1,355 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+// ---------------------------------------------------------------------------
+// 1. Platform Admin Auth & RBAC
+// ---------------------------------------------------------------------------
+
+enum AdminRole {
+  SUPER_ADMIN
+  OPS
+  SUPPORT
+  VIEWER
+}
+
+enum AdminStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+model AdminUser {
+  id                Uuid        @id @onCreate(uuid())
+  email             String      @unique
+  passwordHash      String?     @map("password_hash")
+  firstName         String      @map("first_name")
+  lastName          String      @map("last_name")
+  role              AdminRole   @default(SUPPORT)
+  status            AdminStatus @default(ACTIVE)
+  lastLoginAt       DateTime?   @map("last_login_at")
+  passwordUpdatedAt DateTime?   @map("password_updated_at")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  sessions          AdminSession[]
+  oauthAccounts     AdminOAuthAccount[]
+  auditLogs         AdminAuditLog[]
+  configChanges     SystemConfigVersion[]
+  resolvedIncidents Incident[]            @relation("IncidentResolver")
+
+  @@map("admin_users")
+}
+
+model AdminOAuthAccount {
+  id                Uuid   @id @onCreate(uuid())
+  adminId           Uuid   @map("admin_id")
+  provider          String
+  providerAccountId String @map("provider_account_id")
+  email             String
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+
+  admin AdminUser @relation(fields: [adminId], references: [id])
+
+  @@unique([provider, providerAccountId])
+  @@index([adminId])
+  @@map("admin_oauth_accounts")
+}
+
+model AdminSession {
+  id               Uuid      @id @onCreate(uuid())
+  adminId          Uuid      @map("admin_id")
+  refreshTokenHash String    @map("refresh_token_hash")
+  userAgent        String?   @map("user_agent")
+  ipAddress        String?   @map("ip_address")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+
+  admin AdminUser @relation(fields: [adminId], references: [id])
+
+  @@index([adminId])
+  @@index([expiresAt])
+  @@map("admin_sessions")
+}
+
+model AdminAuditLog {
+  id          Uuid    @id @onCreate(uuid())
+  adminId     Uuid    @map("admin_id")
+  action      String
+  targetType  String  @map("target_type")
+  targetId    String? @map("target_id")
+  reason      String?
+  beforeState Json?   @map("before_state")
+  afterState  Json?   @map("after_state")
+  ipAddress   String? @map("ip_address")
+  userAgent   String? @map("user_agent")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+
+  admin AdminUser @relation(fields: [adminId], references: [id])
+
+  @@index([adminId, createdAt])
+  @@index([targetType, targetId])
+  @@index([action, createdAt])
+  @@map("admin_audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// 2. Runtime Configuration, Feature Flags & Frontend Config
+// ---------------------------------------------------------------------------
+
+enum ConfigScope {
+  GLOBAL
+  ORGANIZATION
+}
+
+enum ConfigCategory {
+  SYSTEM
+  COMMS_SMS
+  COMMS_EMAIL
+  RATE_LIMIT
+  MAINTENANCE
+  FRONTEND
+}
+
+model SystemConfig {
+  id          Uuid           @id @onCreate(uuid())
+  key         String
+  scope       ConfigScope    @default(GLOBAL)
+  orgId       Uuid?          @map("org_id")
+  category    ConfigCategory
+  value       Json
+  description String?
+  version     Int            @default(1)
+  isActive    Boolean        @default(true) @map("is_active")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  history SystemConfigVersion[]
+
+  @@unique([key, scope, orgId])
+  @@index([category])
+  @@index([orgId])
+  @@map("system_configs")
+}
+
+model SystemConfigVersion {
+  id        Uuid    @id @onCreate(uuid())
+  configId  Uuid    @map("config_id")
+  version   Int
+  value     Json
+  changedBy Uuid    @map("changed_by")
+  reason    String?
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+
+  config SystemConfig @relation(fields: [configId], references: [id])
+  admin  AdminUser    @relation(fields: [changedBy], references: [id])
+
+  @@unique([configId, version])
+  @@index([configId])
+  @@map("system_config_versions")
+}
+
+model FeatureFlag {
+  id              Uuid    @id @onCreate(uuid())
+  key             String  @unique
+  name            String
+  description     String?
+  enabledGlobally Boolean @default(false) @map("enabled_globally")
+  frontendExposed Boolean @default(false) @map("frontend_exposed")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  overrides FeatureFlagOverride[]
+
+  @@map("feature_flags")
+}
+
+model FeatureFlagOverride {
+  id      Uuid    @id @onCreate(uuid())
+  flagId  Uuid    @map("flag_id")
+  orgId   Uuid    @map("org_id")
+  enabled Boolean
+  reason  String?
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  flag FeatureFlag @relation(fields: [flagId], references: [id])
+
+  @@unique([flagId, orgId])
+  @@index([orgId])
+  @@map("feature_flag_overrides")
+}
+
+enum BannerSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model FrontendBanner {
+  id          Uuid           @id @onCreate(uuid())
+  title       String
+  message     String
+  severity    BannerSeverity @default(INFO)
+  dismissible Boolean        @default(true)
+  isActive    Boolean        @default(true) @map("is_active")
+  startsAt    DateTime?      @map("starts_at")
+  endsAt      DateTime?      @map("ends_at")
+  targetOrgId Uuid?          @map("target_org_id")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  @@index([isActive, startsAt, endsAt])
+  @@map("frontend_banners")
+}
+
+model FrontendReleasePolicy {
+  id             Uuid    @id @onCreate(uuid())
+  platform       String  @unique
+  minVersion     String  @map("min_version")
+  latestVersion  String  @map("latest_version")
+  forceUpdate    Boolean @default(false) @map("force_update")
+  maintenanceMsg String? @map("maintenance_msg")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  @@map("frontend_release_policies")
+}
+
+// ---------------------------------------------------------------------------
+// 3. Monitoring, Telemetry, Events & Alerts
+// ---------------------------------------------------------------------------
+
+enum ServiceName {
+  CORE_API
+  POSTGRES_CORE
+  REDIS
+  RABBITMQ
+}
+
+enum HealthStatus {
+  UP
+  DEGRADED
+  DOWN
+}
+
+model HealthCheckSnapshot {
+  id        Uuid         @id @onCreate(uuid())
+  service   ServiceName
+  status    HealthStatus
+  latencyMs Int?         @map("latency_ms")
+  details   Json?
+  checkedAt DateTime     @map("checked_at")
+
+  @@index([service, checkedAt])
+  @@map("health_check_snapshots")
+}
+
+enum EventLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+  CRITICAL
+}
+
+model ActivityEvent {
+  id         Uuid       @id @onCreate(uuid())
+  source     String
+  eventType  String     @map("event_type")
+  level      EventLevel @default(INFO)
+  orgId      Uuid?      @map("org_id")
+  userId     Uuid?      @map("user_id")
+  requestId  String?    @map("request_id")
+  httpMethod String?    @map("http_method")
+  httpPath   String?    @map("http_path")
+  statusCode Int?       @map("status_code")
+  durationMs Int?       @map("duration_ms")
+  message    String
+  metadata   Json?
+  occurredAt DateTime   @map("occurred_at")
+
+  @@index([occurredAt])
+  @@index([level, occurredAt])
+  @@index([orgId, occurredAt])
+  @@index([eventType, occurredAt])
+  @@map("activity_events")
+}
+
+model QueueMetricSnapshot {
+  id            Uuid     @id @onCreate(uuid())
+  queueName     String   @map("queue_name")
+  messagesReady Int      @map("messages_ready")
+  messagesUnack Int      @map("messages_unack")
+  consumers     Int
+  publishRate   Decimal? @map("publish_rate")
+  deliverRate   Decimal? @map("deliver_rate")
+  capturedAt    DateTime @map("captured_at")
+
+  @@index([queueName, capturedAt])
+  @@map("queue_metric_snapshots")
+}
+
+enum AlertSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IncidentStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+model AlertRule {
+  id            Uuid          @id @onCreate(uuid())
+  name          String        @unique
+  metric        String
+  operator      String
+  threshold     Decimal
+  windowSeconds Int           @default(300) @map("window_seconds")
+  severity      AlertSeverity @default(MEDIUM)
+  isEnabled     Boolean       @default(true) @map("is_enabled")
+
+  createdAt DateTime(as: temporal) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(as: temporal) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  incidents Incident[]
+
+  @@map("alert_rules")
+}
+
+model Incident {
+  id          Uuid           @id @onCreate(uuid())
+  ruleId      Uuid?          @map("rule_id")
+  title       String
+  description String?
+  severity    AlertSeverity
+  status      IncidentStatus @default(OPEN)
+  context     Json?
+  openedAt    DateTime       @map("opened_at")
+  resolvedAt  DateTime?      @map("resolved_at")
+  resolvedBy  Uuid?          @map("resolved_by")
+
+  rule     AlertRule? @relation(fields: [ruleId], references: [id])
+  resolver AdminUser? @relation("IncidentResolver", fields: [resolvedBy], references: [id])
+
+  @@index([status, openedAt])
+  @@map("incidents")
+}
