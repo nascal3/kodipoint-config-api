@@ -41,7 +41,7 @@ describe('Dashboard API (e2e)', () => {
       .expect(200);
 
     expect(res.body.status).toBe('ok');
-    expect(res.body.service).toBe('kodipoint-dashboard-api');
+    expect(res.body.service).toBe('kodipoint-config-api');
   });
 
   it('GET /api/v1/config rejects unauthenticated requests with 401', async () => {

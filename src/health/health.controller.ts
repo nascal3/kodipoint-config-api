@@ -11,7 +11,7 @@ export class HealthController {
   check(): { status: string; service: string; timestamp: string } {
     return {
       status: 'ok',
-      service: 'kodipoint-dashboard-api',
+      service: 'kodipoint-config-api',
       timestamp: new Date().toISOString(),
     };
   }

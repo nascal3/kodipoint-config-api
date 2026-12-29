@@ -7,7 +7,7 @@ describe('HealthController', () => {
     const result = controller.check();
 
     expect(result.status).toBe('ok');
-    expect(result.service).toBe('kodipoint-dashboard-api');
+    expect(result.service).toBe('kodipoint-config-api');
     expect(typeof result.timestamp).toBe('string');
   });
 });
