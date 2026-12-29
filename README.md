@@ -1,35 +1,80 @@
+# KodiPoint: Dashboard API
+
 <p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
+  <a href="#" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>
-
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
-
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
 
 ## Description
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+Internal control-plane API for the KodiPoint property management platform. It configures and monitors `kodipoint-nest-api` (the core API) and the admin frontend, and owns its own PostgreSQL database for platform-admin auth (email/password + Google OAuth with RBAC roles: `SUPER_ADMIN`, `OPS`, `SUPPORT`, `VIEWER`), system configuration with versioned history, feature flags, frontend banners/release policies, health & queue metric snapshots, activity events, alert rules, and incidents.
+
+It connects to the core system over:
+
+- A **read-only** PostgreSQL role on the core database (`CORE_DATABASE_URL`)
+- An internal service-to-service HTTP client (`CORE_API_URL` + `CORE_INTERNAL_SERVICE_KEY`)
+- The shared **Redis** cache/pub-sub and **RabbitMQ** broker + management API
+
+All routes are versioned under `/api/v1` (health at `/api/v1/health`).
 
 ## Project setup
 
 ```bash
 $ npm install
+$ cp .env.example .env   # then fill in the values
 ```
+
+### Define models contract (schema) Prisma:8
+
+File location:
+```angular2html
+src/prisma/contract.prisma
+```
+
+For example:
+```angular2html
+model AdminUser {
+    id                Uuid        @id @onCreate(uuid())
+    email             String      @unique
+    passwordHash      String?     @map("password_hash")
+    role              AdminRole   @default(SUPPORT)
+    status            AdminStatus @default(ACTIVE)
+
+    @@map("admin_users")
+}
+```
+
+### Emit the contract
+
+After creating/modifying the contract:
+```bash
+npm run prisma:emit
+```
+
+### Initialize PostgreSQL database
+
+This generates the Prisma runtime artifacts. If this is a new/empty database:
+
+```bash
+npm run prisma:db-init
+```
+
+### Update database
+
+This generates the Prisma runtime artifacts when updating an existing database.
+
+```bash
+npm run prisma:db-update
+```
+
+The Prisma 8 workflow is essentially:
+```angular2html
+contract.prisma
+↓
+contract emit
+↓
+generated Prisma client
+```
+The contract must be emitted before database operations such as migration planning.
 
 ## Compile and run the project
 
@@ -44,6 +89,19 @@ $ npm run start:dev
 $ npm run start:prod
 ```
 
+## Seed a super admin
+
+For development/testing, seed the first super admin (requires `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `.env`):
+
+```bash
+$ npm run seed:admin
+```
+
+## Swagger documentation
+
+To view the swagger documentation, navigate to http://localhost:3001/api/docs (locally).
+You will first have the project running locally.
+
 ## Run tests
 
 ```bash
@@ -55,6 +113,61 @@ $ npm run test:e2e
 
 # test coverage
 $ npm run test:cov
+```
+
+## Docker / docker compose
+
+A multi-stage `Dockerfile` and `docker-compose.yml` are included. The compose stack runs the API plus its own PostgreSQL (`dashboard-postgres`, exposed on host port `5433` by default):
+
+```bash
+$ docker compose up --build
+```
+
+The app healthcheck hits `http://localhost:3001/api/v1/health`.
+
+## Environment variables
+
+See `.env.example` for the full list. Key variables:
+
+```env
+# Application
+NODE_ENV=development
+PORT=3001
+DASHBOARD_FRONTEND_URL=http://localhost:4300
+
+# Dashboard PostgreSQL DB (read/write)
+DATABASE_URL="postgresql://kodipoint_dashboard:***@localhost:5432/kodipoint_dashboard"
+
+# Core kodipoint-nest-api PostgreSQL DB (read-only role: SELECT only!)
+CORE_DATABASE_URL="postgresql://kodipoint_readonly:***@localhost:5432/kodipoint"
+
+# Redis (shared cache + Pub/Sub)
+REDIS_URL="redis://localhost:6379"
+
+# RabbitMQ (shared broker + Management HTTP API)
+RABBITMQ_URL="amqp://kodipoint:***@localhost:5672"
+RABBITMQ_MGMT_URL="http://localhost:15672"
+RABBITMQ_MGMT_USER="kodipoint"
+RABBITMQ_MGMT_PASS="***"
+
+# Core API internal service-to-service communication
+CORE_API_URL="http://localhost:3000"
+CORE_INTERNAL_SERVICE_KEY="replace-with-a-long-random-shared-secret"
+
+# Admin JWT auth
+JWT_SECRET="replace-with-a-long-random-admin-jwt-secret"
+JWT_EXPIRES_IN="15m"
+JWT_REFRESH_EXPIRES_IN="7d"
+
+# Admin Google OAuth 2.0 (separate client/callback from kodipoint-nest-api)
+ADMIN_GOOGLE_CLIENT_ID="your_admin_google_client_id_here"
+ADMIN_GOOGLE_CLIENT_SECRET="your_admin_google_client_secret_here"
+ADMIN_GOOGLE_CALLBACK_URL="http://localhost:3001/api/v1/auth/google/redirect"
+# Optional comma-separated list of allowed Workspace domains
+ADMIN_GOOGLE_ALLOWED_DOMAINS=""
+
+# Data retention window (days) for health/queue snapshots and activity events
+RETENTION_DAYS=30
 ```
 
 ## Deployment
@@ -70,39 +183,6 @@ $ mau deploy
 
 With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
 
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
-```
-
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand:
-
-```bash
-$ npm install @nestjs/observe
-```
-
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:
@@ -111,11 +191,9 @@ Check out a few resources that may come in handy when working with NestJS:
 - For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
 - To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
 - Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
 - Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
 - Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
 - To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
 
 ## Support
 
@@ -123,9 +201,8 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 
 ## Stay in touch
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+- Author - [Caleb Nasio](mailto:calebnasio@proton.me)
+- Profile - [linkedin.com/in/caleb-nasio/](https://www.linkedin.com/in/caleb-nasio/)
 
 ## License
 
